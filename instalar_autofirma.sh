@@ -195,6 +195,51 @@ check_nss_tools() {
     ok "Paquetes instalados correctamente."
 }
 
+# update-desktop-database lo proporciona desktop-file-utils. Se necesita para regenerar
+# /usr/share/applications/mimeinfo.cache (GIO y xdg-desktop-portal la leen).
+ensure_desktop_tools() {
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        ok "desktop-file-utils ya está disponible."
+        return 0
+    fi
+    log "Falta desktop-file-utils. Se instalará mediante dnf."
+    dnf install -y desktop-file-utils
+    command -v update-desktop-database >/dev/null 2>&1 || die "desktop-file-utils se instaló, pero no se encontró update-desktop-database."
+    ok "desktop-file-utils instalado."
+}
+
+# Regenera mimeinfo.cache tras instalar el RPM. Sin una caché al día, GIO no lista
+# ningún manejador para afirma:// y Brave/Chromium en GNOME muestran el diálogo
+# "Abrir con" vacío, aunque xdg-mime sí devuelva un manejador.
+refresh_desktop_database() {
+    log "Regenerando la caché de MIME de aplicaciones (mimeinfo.cache)."
+    if update-desktop-database /usr/share/applications; then
+        ok "Caché de MIME regenerada."
+    else
+        warn "update-desktop-database falló. Ejecútalo a mano: sudo update-desktop-database /usr/share/applications"
+    fi
+}
+
+# Comprueba la lista de aplicaciones REGISTRADAS que ve GIO (la que usa el portal),
+# no la línea de 'predeterminada', que puede salir aunque la caché esté rota.
+# Se captura primero la salida en una variable para no depender de SIGPIPE con pipefail.
+verify_gio_handler() {
+    if ! command -v gio >/dev/null 2>&1; then
+        warn "No se encontró gio; no se puede comprobar el manejador afirma:// que ve el portal."
+        return 0
+    fi
+    local registered
+    registered=$(LC_ALL=C gio mime x-scheme-handler/afirma 2>/dev/null \
+        | sed -n '/^Registered applications:/,/^Recommended applications:/p' || true)
+    if grep -q '\.desktop' <<<"$registered"; then
+        ok "GIO lista manejadores registrados para afirma://: $(grep -o '[^[:space:]]*\.desktop' <<<"$registered" | sort -u | paste -sd' ' -)"
+    else
+        warn "GIO no lista ningún manejador registrado para afirma://."
+        warn "Brave/Chromium en GNOME mostrarían el diálogo 'Abrir con' vacío."
+        warn "Solución: sudo update-desktop-database /usr/share/applications"
+    fi
+}
+
 # Crea ~/.pki/nssdb del usuario que lanzó el instalador si no existe.
 # certutil -N NO crea el directorio: hay que hacerlo antes, o falla con SEC_ERROR_BAD_DATABASE.
 ensure_user_nss() {
@@ -350,6 +395,7 @@ main() {
     check_java
     ensure_java_gui
     check_nss_tools
+    ensure_desktop_tools
     ensure_user_nss
     download_official_zip
     verify_zip_sha256
@@ -357,8 +403,10 @@ main() {
     verify_rpm_sha256
     verify_rpm_metadata
     install_rpm
+    refresh_desktop_database
     verify_installation
     verify_xdg_mime
+    verify_gio_handler
     install_gui_system
     echo
     echo "Instalación completada mediante el RPM oficial."
