@@ -158,6 +158,8 @@ def firefox_profiles() -> list[Path]:
             Path.home() / ".mozilla" / "firefox",
             # Firefox instalado como Flatpak.
             Path.home() / ".var" / "app" / "org.mozilla.firefox" / ".mozilla" / "firefox",
+            # Firefox instalado como snap (poco habitual en Fedora).
+            Path.home() / "snap" / "firefox" / "common" / ".mozilla" / "firefox",
         ]
     )
 
@@ -711,7 +713,7 @@ class App(QWidget):
     def status(self):
         self.write("\n=== Estado de AutoFirma Fedora ===")
 
-        for cmd in ("java", "certutil", "pk12util", "openssl", "xdg-mime", "rpm", "dnf"):
+        for cmd in ("java", "certutil", "pk12util", "openssl", "xdg-mime", "update-desktop-database", "rpm", "dnf"):
             self.write(f"{cmd}: {'OK' if have(cmd) else 'FALTA'}")
 
         self.write(f"Instalador: {'OK' if INSTALLER.is_file() else 'FALTA'}")
@@ -755,6 +757,40 @@ class App(QWidget):
                 self.write("afirma://: " + (p.stdout.strip() or "no registrado"))
             except (OSError, subprocess.SubprocessError):
                 self.write("afirma://: no se pudo consultar")
+
+        # xdg-mime puede devolver un manejador aunque GIO (portal/Brave) no vea ninguno.
+        if not have("gio"):
+            self.write("GIO: gio no disponible, no se puede comprobar")
+        else:
+            try:
+                q = subprocess.run(
+                    ["gio", "mime", "x-scheme-handler/afirma"],
+                    text=True,
+                    capture_output=True,
+                    timeout=30,
+                    env={**os.environ, "LC_ALL": "C"},
+                )
+                registered = ""
+                if "Registered applications:" in q.stdout:
+                    registered = q.stdout.split("Registered applications:", 1)[1]
+                    registered = registered.split("Recommended applications:")[0]
+                apps = re.findall(r"\\S+\\.desktop", registered)
+                if apps:
+                    self.write("GIO (portal/Brave): OK, registrado: " + ", ".join(dict.fromkeys(apps)))
+                else:
+                    self.write("GIO (portal/Brave): FALLO, ningún manejador registrado para afirma://")
+                    self.write("  Solución: sudo update-desktop-database /usr/share/applications")
+            except (OSError, subprocess.SubprocessError):
+                self.write("GIO: no se pudo consultar")
+
+        try:
+            cache = Path("/usr/share/applications/mimeinfo.cache").read_text(errors="replace")
+            self.write(
+                "mimeinfo.cache: "
+                + ("contiene afirma" if "x-scheme-handler/afirma" in cache else "NO contiene afirma")
+            )
+        except OSError:
+            self.write("mimeinfo.cache: no legible")
 
 
 def main():
