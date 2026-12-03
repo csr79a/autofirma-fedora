@@ -774,7 +774,7 @@ class App(QWidget):
                 if "Registered applications:" in q.stdout:
                     registered = q.stdout.split("Registered applications:", 1)[1]
                     registered = registered.split("Recommended applications:")[0]
-                apps = re.findall(r"\\S+\\.desktop", registered)
+                apps = re.findall(r"\S+\.desktop", registered)
                 if apps:
                     self.write("GIO (portal/Brave): OK, registrado: " + ", ".join(dict.fromkeys(apps)))
                 else:
